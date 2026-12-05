@@ -13,12 +13,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Unpack NEXORA.zip
+      - name: Unpack the newest NEXORA zip (any file name)
         run: |
-          test -f NEXORA.zip || { echo "NEXORA.zip not found in repo root"; exit 1; }
+          best=""
+          bt=0
+          for f in NEXORA*.zip; do
+            [ -f "$f" ] || continue
+            t=$(git log -1 --format=%ct -- "$f")
+            echo "Found: $f (uploaded at $t)"
+            if [ "${t:-0}" -ge "$bt" ]; then bt=${t:-0}; best="$f"; fi
+          done
+          [ -n "$best" ] || { echo "No NEXORA zip found in the repo"; exit 1; }
+          echo "USING: $best"
           mkdir src
-          unzip -q NEXORA.zip -d src
+          unzip -q "$best" -d src
+          grep -m1 "var VERSION" src/www/js/app.js || true
 
       - uses: actions/setup-node@v4
         with:
@@ -47,7 +59,7 @@ jobs:
           mkdir -p ~/.android
           cp nexora-debug.keystore ~/.android/debug.keystore
 
-      - name: Share receiver, version number and signing (Android)
+      - name: Share receiver, fingerprint, version number, app id and signing (Android)
         working-directory: src
         env:
           VERSION_CODE: ${{ github.run_number }}
@@ -72,29 +84,15 @@ jobs:
           echo "APK key:      $ACTUAL"
           if [ "$EXPECTED" != "$ACTUAL" ]; then echo "SIGNING KEY MISMATCH - stopping"; exit 1; fi
 
-      - name: Build the separate-install copy (different app id)
-        working-directory: src/android
-        run: |
-          sed -i -E 's/(applicationId[ =]+)"com\.nexoora\.app"/\1"com.nexoora.library"/' app/build.gradle
-          grep -n "applicationId" app/build.gradle
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../../NEXORA-new-install.apk
-
       - uses: actions/upload-artifact@v4
         with:
           name: NEXORA-apk
-          path: |
-            app-debug.apk
-            NEXORA-new-install.apk
+          path: app-debug.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.${{ github.run_number }}
           name: NEXORA v0.${{ github.run_number }}
-          body: |
-            app-debug.apk = update over your existing NEXORA (same app).
-            NEXORA-new-install.apk = separate NEXORA app. Use it only if the update says "conflicts with an existing package". It installs next to the old one and keeps its own data.
-          files: |
-            app-debug.apk
-            NEXORA-new-install.apk
+          body: "Install app-debug.apk over your current NEXORA. Do not uninstall first."
+          files: app-debug.apk
